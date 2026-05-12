@@ -84,6 +84,188 @@ let state = loadState();
 let stats = loadStats();
 let wrongBank = loadWrongBank();
 
+// ===== Helpers =====
+function shuffle(arr) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+function escapeHtml(s) {
+  return (s == null ? '' : String(s)).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function normalizeLevel(level) {
+  if (!level) return '';
+  if (level.includes('初級')) return '初級';
+  if (level.includes('中級')) return '中級';
+  return level;
+}
+function filteredMovements() {
+  return MOVEMENTS.filter(m =>
+    state.selectedApparatus.includes(m.apparatus) &&
+    state.selectedLevels.includes(normalizeLevel(m.level))
+  );
+}
+
+// ===== Chip rendering =====
+function renderApparatusChips() {
+  const box = document.getElementById('apparatusChips');
+  if (!box) return;
+  box.innerHTML = '';
+  APPARATUS_LIST.forEach(ap => {
+    const count = MOVEMENTS.filter(m => m.apparatus === ap).length;
+    const chip = document.createElement('button');
+    chip.className = 'chip' + (state.selectedApparatus.includes(ap) ? ' active' : '');
+    chip.innerHTML = `${ap}<span style="opacity:.6;font-family:'JetBrains Mono',monospace;font-size:10px;margin-left:2px">·${count}</span>`;
+    chip.addEventListener('click', () => {
+      if (state.selectedApparatus.includes(ap)) {
+        state.selectedApparatus = state.selectedApparatus.filter(x => x !== ap);
+      } else {
+        state.selectedApparatus.push(ap);
+      }
+      saveState();
+      resetAllSessions();
+      renderApparatusChips();
+      renderAll();
+    });
+    box.appendChild(chip);
+  });
+}
+function renderLevelChips() {
+  const box = document.getElementById('levelChips');
+  if (!box) return;
+  box.innerHTML = '';
+  LEVEL_LIST.forEach(lv => {
+    const count = MOVEMENTS.filter(m => normalizeLevel(m.level) === lv).length;
+    const chip = document.createElement('button');
+    chip.className = 'chip' + (state.selectedLevels.includes(lv) ? ' active' : '');
+    chip.innerHTML = `${lv}<span style="opacity:.6;font-family:'JetBrains Mono',monospace;font-size:10px;margin-left:2px">·${count}</span>`;
+    chip.addEventListener('click', () => {
+      if (state.selectedLevels.includes(lv)) {
+        state.selectedLevels = state.selectedLevels.filter(x => x !== lv);
+      } else {
+        state.selectedLevels.push(lv);
+      }
+      saveState();
+      resetAllSessions();
+      renderLevelChips();
+      renderAll();
+    });
+    box.appendChild(chip);
+  });
+}
+function renderModeOptions() {
+  const row = document.getElementById('modeOptionsRow');
+  const label = document.getElementById('modeOptionsLabel');
+  const box = document.getElementById('modeOptions');
+  if (!row || !label || !box) return;
+  box.innerHTML = '';
+  if (state.mode === 'practice' || state.mode === 'exam') {
+    row.style.display = '';
+    label.textContent = state.mode === 'practice' ? '練習題型' : '考試題型';
+    const cfg = state.mode === 'practice' ? state.practiceConfig : state.examConfig;
+    Object.entries(QTYPE_LABEL).forEach(([key, lbl]) => {
+      const c = document.createElement('button');
+      c.className = 'chip' + (cfg.qtypes.includes(key) ? ' active' : '');
+      c.textContent = lbl;
+      c.addEventListener('click', () => {
+        if (cfg.qtypes.includes(key)) {
+          if (cfg.qtypes.length === 1) return;
+          cfg.qtypes = cfg.qtypes.filter(t => t !== key);
+        } else {
+          cfg.qtypes.push(key);
+        }
+        saveState();
+        practiceSession = null;
+        renderModeOptions();
+        renderAll();
+      });
+      box.appendChild(c);
+    });
+  } else {
+    row.style.display = 'none';
+  }
+}
+function renderSummary() {
+  const items = filteredMovements();
+  const el = document.getElementById('summaryText');
+  if (el) el.textContent = `${state.selectedApparatus.length}/${APPARATUS_LIST.length} 器材 · ${items.length}/${MOVEMENTS.length} 動作`;
+}
+
+// ===== Filter actions =====
+function bindFilterActions() {
+  const sa = document.getElementById('selectAll');
+  if (sa) sa.addEventListener('click', () => {
+    state.selectedApparatus = APPARATUS_LIST.slice();
+    state.selectedLevels = LEVEL_LIST.slice();
+    saveState();
+    resetAllSessions();
+    renderApparatusChips(); renderLevelChips(); renderAll();
+  });
+  const sn = document.getElementById('selectNone');
+  if (sn) sn.addEventListener('click', () => {
+    state.selectedApparatus = [];
+    saveState();
+    resetAllSessions();
+    renderApparatusChips(); renderAll();
+  });
+  const rs = document.getElementById('resetStats');
+  if (rs) rs.addEventListener('click', () => {
+    if (confirm('確定重置所有答題紀錄與錯題?')) {
+      stats = { byItem: {}, total: { correct: 0, wrong: 0 } };
+      wrongBank = {};
+      saveStats();
+      saveWrongBank();
+      renderAll();
+    }
+  });
+}
+
+// ===== Mode tabs =====
+function bindModeTabs() {
+  document.querySelectorAll('.mode-tab').forEach(tab => {
+    tab.addEventListener('click', () => {
+      state.mode = tab.dataset.mode;
+      saveState();
+      document.querySelectorAll('.mode-tab').forEach(t => t.classList.toggle('active', t.dataset.mode === state.mode));
+      resetAllSessions();
+      renderAll();
+    });
+  });
+}
+
+// ===== Render dispatcher =====
+function renderAll() {
+  renderModeOptions();
+  renderSummary();
+  const c = document.getElementById('content');
+  c.innerHTML = '';
+  
+  const items = filteredMovements();
+  const needsItems = ['browse', 'practice', 'exam', 'recall', 'fillblank', 'voice'].includes(state.mode);
+  if (needsItems && items.length === 0) {
+    c.innerHTML = `<div class="empty"><div class="empty-title">No movement selected</div><div>請選擇至少一個器材</div></div>`;
+    return;
+  }
+  
+  switch (state.mode) {
+    case 'browse': renderBrowse(c, items); break;
+    case 'practice': renderPractice(c, items); break;
+    case 'exam': renderExam(c, items); break;
+    case 'fillblank': renderFillBlank(c, items); break;
+    case 'recall': renderRecall(c, items); break;
+    case 'voice': renderVoice(c, items); break;
+    case 'postures': renderPostures(c); break;
+    case 'principles': renderPrinciples(c); break;
+    case 'ordering': renderOrdering(c); break;
+    case 'ordertest': renderOrderTest(c); break;
+    case 'wrong': renderWrongBank(c); break;
+    case 'stats': renderStats(c); break;
+  }
+}
+
 // ===== Keyword utility (for fill-blank & voice scoring) =====
 // STOTT / Pilates 領域詞彙白名單(優先匹配這些有意義的詞)
 const STOTT_VOCAB = [
@@ -165,6 +347,26 @@ function scoreAnswer(userAnswer, keywords) {
     if (userAnswer.includes(k)) hits.push(k); else misses.push(k);
   });
   return { hits, misses, pct: keywords.length > 0 ? Math.round((hits.length / keywords.length) * 100) : 0 };
+}
+
+// ===== Data load =====
+async function loadData() {
+  try {
+    const res = await fetch('data.json', { cache: 'no-cache' });
+    if (res.ok) {
+      RAW = await res.json();
+      MOVEMENTS = RAW.movements || [];
+      POSTURES = RAW.postures || {};
+      PRINCIPLES = RAW.principles || [];
+      ORDERING = RAW.ordering || [];
+      // Ensure each movement has an id
+      MOVEMENTS.forEach((m, i) => { if (!m.id) m.id = `mv${(i+1).toString().padStart(3, '0')}`; });
+      return true;
+    }
+  } catch (e) {
+    console.warn('fetch data.json failed:', e);
+  }
+  return false;
 }
 
 // ===== Record =====
@@ -1663,6 +1865,8 @@ function renderStats(container) {
   saveState();
   
   document.querySelectorAll('.mode-tab').forEach(t => t.classList.toggle('active', t.dataset.mode === state.mode));
+  bindFilterActions();
+  bindModeTabs();
   renderApparatusChips();
   renderLevelChips();
   renderAll();
